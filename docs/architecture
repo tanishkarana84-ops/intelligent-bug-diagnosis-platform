@@ -1,0 +1,17 @@
+
+flowchart TD
+    A[User] --> B[Streamlit Frontend]
+    B --> C[Bug Submission Module]
+    C --> D[SQLite Database]
+    C --> E[Bug Text Processing]
+    E --> F[Text Chunking]
+    F --> G[Sentence Transformer Embeddings]
+    G --> H[FAISS Vector Store]
+    H --> I[Semantic Retrieval]
+    I --> J[Five Similar Historical Bugs]
+    J --> K[Display Results in Streamlit]
+
+    L[Moz​illa Dataset] --> M[Historical Knowledge Base]
+    N[Apache Dataset] --> M
+    O[Eclipse Dataset] --> M
+    M --> F

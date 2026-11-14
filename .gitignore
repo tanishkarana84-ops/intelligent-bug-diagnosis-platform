@@ -1,0 +1,15 @@
+
+venv/
+__pycache__/
+*.pyc
+.env
+.streamlit/secrets.toml
+
+# Local database and generated vector index
+database/bugs.db
+database/vector_store/
+
+# Temporary files
+*.log
+temp/
+
