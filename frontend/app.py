@@ -1,12 +1,13 @@
 
 import streamlit as st
-from pypdf import PdfReader
 import io
 from pathlib import Path
+from pypdf import PdfReader
 
 from backend.database import init_db, save_bug, get_all_bugs
 from rag.embedder import generate_embeddings
 from rag.vector_store import VectorStore
+from agents.orchestrator import orchestrate_bug
 
 
 # Initialize database
@@ -37,6 +38,7 @@ def load_vector_database():
     return store
 
 
+# Application title
 st.title("🐞 Intelligent Bug Diagnosis Platform")
 
 st.write(
@@ -47,7 +49,10 @@ st.write(
 st.divider()
 
 
-# Bug submission
+# ---------------------------------------
+# BUG SUBMISSION MODULE
+# ---------------------------------------
+
 st.header("Submit a Bug Report")
 
 bug_title = st.text_input(
@@ -67,7 +72,10 @@ uploaded_file = st.file_uploader(
 )
 
 
-# Extract uploaded file content
+# ---------------------------------------
+# EXTRACT FILE CONTENT
+# ---------------------------------------
+
 def extract_file_content(file):
 
     if file is None:
@@ -78,6 +86,7 @@ def extract_file_content(file):
     if file.name.lower().endswith(".pdf"):
 
         reader = PdfReader(io.BytesIO(file_bytes))
+
         content = ""
 
         for page in reader.pages:
@@ -88,7 +97,10 @@ def extract_file_content(file):
     return file_bytes.decode("utf-8", errors="replace")
 
 
-# Retrieve similar historical bugs
+# ---------------------------------------
+# RETRIEVE SIMILAR HISTORICAL BUGS
+# ---------------------------------------
+
 def retrieve_similar_bugs(title, description):
 
     query = title + " " + description
@@ -105,7 +117,10 @@ def retrieve_similar_bugs(title, description):
     return results
 
 
-# Submit bug
+# ---------------------------------------
+# SUBMIT BUG REPORT
+# ---------------------------------------
+
 if st.button("Submit Bug Report", type="primary"):
 
     uploaded_content = extract_file_content(uploaded_file)
@@ -117,15 +132,22 @@ if st.button("Submit Bug Report", type="primary"):
 
     if not final_description:
 
-        st.error("Please enter a bug description or upload a file.")
+        st.error(
+            "Please enter a bug description or upload a file."
+        )
 
     else:
 
         title = bug_title.strip() or "Untitled Bug"
 
-        file_name = uploaded_file.name if uploaded_file else None
+        file_name = (
+            uploaded_file.name if uploaded_file else None
+        )
 
-        # Save bug in SQLite
+        # ---------------------------------------
+        # SAVE BUG IN SQLITE
+        # ---------------------------------------
+
         bug_id = save_bug(
             title,
             final_description,
@@ -144,13 +166,144 @@ if st.button("Submit Bug Report", type="primary"):
             disabled=True
         )
 
-        # Search historical knowledge base
+        # ---------------------------------------
+        # MULTI-AGENT ORCHESTRATION
+        # ---------------------------------------
+
         st.divider()
+
+        st.header("Multi-Agent Bug Analysis")
+
+        with st.spinner(
+            "Running Triage and Log Analysis Agents..."
+        ):
+
+            agent_results = orchestrate_bug(
+                title,
+                final_description,
+                uploaded_content
+            )
+
+        # ---------------------------------------
+        # TRIAGE AGENT RESULTS
+        # ---------------------------------------
+
+        st.subheader("1. Bug Triage Analysis")
+
+        if agent_results["triage"]:
+
+            triage = agent_results["triage"]
+
+            col1, col2, col3 = st.columns(3)
+
+            col1.metric(
+                "Severity",
+                triage["severity"]
+            )
+
+            col2.metric(
+                "Priority",
+                triage["priority"]
+            )
+
+            col3.metric(
+                "Component",
+                triage["component"]
+            )
+
+            st.write(
+                "**Confidence Score:**",
+                f'{triage["confidence"] * 100:.0f}%'
+            )
+
+            st.write("**Reasoning:**")
+            st.write(triage["reasoning"])
+
+        else:
+
+            st.warning(
+                "Triage Agent could not complete analysis."
+            )
+
+        # ---------------------------------------
+        # LOG ANALYSIS AGENT RESULTS
+        # ---------------------------------------
+
+        st.subheader("2. Log Analysis")
+
+        if agent_results["log_analysis"]:
+
+            log_result = agent_results["log_analysis"]
+
+            st.write(
+                "**Exception Type:**",
+                log_result["exception_type"]
+            )
+
+            st.write(
+                "**Error Message:**",
+                log_result["error_message"]
+            )
+
+            st.write("**Failure Point:**")
+
+            st.json(log_result["failure_point"])
+
+            st.write("**Code Path:**")
+
+            st.json(log_result["code_path"])
+
+            st.write(
+                "**Confidence Score:**",
+                f'{log_result["confidence"] * 100:.0f}%'
+            )
+
+            st.write(
+                "**Analysis Status:**",
+                log_result["status"]
+            )
+
+        else:
+
+            st.warning(
+                "Log Analysis Agent could not complete analysis."
+            )
+
+        # ---------------------------------------
+        # COMMON BUG CONTEXT
+        # ---------------------------------------
+
+        st.subheader("3. Combined Bug Context")
+
+        st.json(agent_results["bug_context"])
+
+        st.write(
+            "**Orchestration Status:**",
+            agent_results["status"]
+        )
+
+        if agent_results["errors"]:
+
+            st.warning(
+                "Some agents encountered errors:"
+            )
+
+            for error in agent_results["errors"]:
+                st.write(error)
+
+        # ---------------------------------------
+        # SIMILAR HISTORICAL BUG RETRIEVAL
+        # ---------------------------------------
+
+        st.divider()
+
         st.header("Similar Historical Bug Reports")
 
         try:
 
-            with st.spinner("Searching historical bug reports..."):
+            with st.spinner(
+                "Searching historical bug reports..."
+            ):
 
                 results = retrieve_similar_bugs(
                     title,
@@ -163,39 +316,82 @@ if st.button("Submit Bug Report", type="primary"):
                     f"Found {len(results)} similar historical bug reports!"
                 )
 
-                for i, result in enumerate(results, start=1):
+                for i, result in enumerate(
+                    results,
+                    start=1
+                ):
 
                     with st.expander(
                         f"Match {i}: {result.get('title', 'Untitled')}"
                     ):
 
-                        st.write("**Source:**", result.get("source", "Unknown"))
-                        st.write("**Product:**", result.get("product", ""))
-                        st.write("**Component:**", result.get("component", ""))
-                        st.write("**Severity:**", result.get("severity", ""))
-                        st.write("**Priority:**", result.get("priority", ""))
-                        st.write("**Status:**", result.get("status", ""))
+                        st.write(
+                            "**Source:**",
+                            result.get("source", "Unknown")
+                        )
 
-                        st.write("**Historical Bug Description:**")
-                        st.write(result.get("text", ""))
+                        st.write(
+                            "**Product:**",
+                            result.get("product", "")
+                        )
+
+                        st.write(
+                            "**Component:**",
+                            result.get("component", "")
+                        )
+
+                        st.write(
+                            "**Severity:**",
+                            result.get("severity", "")
+                        )
+
+                        st.write(
+                            "**Priority:**",
+                            result.get("priority", "")
+                        )
+
+                        st.write(
+                            "**Status:**",
+                            result.get("status", "")
+                        )
+
+                        st.write(
+                            "**Historical Bug Description:**"
+                        )
+
+                        st.write(
+                            result.get("text", "")
+                        )
 
                         st.write(
                             "**FAISS Distance:**",
-                            round(result.get("distance", 0), 4)
+                            round(
+                                result.get("distance", 0),
+                                4
+                            )
                         )
 
             else:
 
-                st.warning("No similar historical bugs were found.")
+                st.warning(
+                    "No similar historical bugs were found."
+                )
 
         except Exception as e:
 
-            st.error(f"Historical bug search failed: {e}")
+            st.error(
+                f"Historical bug search failed: {e}"
+            )
 
-        st.info("Bug report is stored in the database.")
+        st.info(
+            "Bug report and agent analysis completed."
+        )
 
 
-# Display saved bug history
+# ---------------------------------------
+# PREVIOUSLY SUBMITTED BUGS
+# ---------------------------------------
+
 st.divider()
 
 st.header("Previously Submitted Bugs")
@@ -204,20 +400,35 @@ saved_bugs = get_all_bugs()
 
 if saved_bugs:
 
-    st.write("Total saved bug reports:", len(saved_bugs))
+    st.write(
+        "Total saved bug reports:",
+        len(saved_bugs)
+    )
 
     for bug in saved_bugs:
 
         bug_id, title, description, file_name, created_at = bug
 
-        with st.expander(f"Bug #{bug_id}: {title}"):
+        with st.expander(
+            f"Bug #{bug_id}: {title}"
+        ):
 
             st.write("**Description:**")
+
             st.text(description)
 
-            st.write("**Uploaded file:**", file_name or "No file uploaded")
-            st.write("**Submitted at:**", created_at)
+            st.write(
+                "**Uploaded file:**",
+                file_name or "No file uploaded"
+            )
+
+            st.write(
+                "**Submitted at:**",
+                created_at
+            )
 
 else:
 
-    st.info("No bug reports have been saved yet.")
+    st.info(
+        "No bug reports have been saved yet."
+    )
